@@ -139,6 +139,38 @@ pub fn plan_with(sources: &Sources) -> Result<Option<Plan>> {
     Ok(Some(Plan { master_db, passphrase: sources.passphrase()? }))
 }
 
+/// Makes an empty library in `dir` (`master.db` + `share/`).
+///
+/// For overnight / headless hosts that are not rekordbox's default folder.
+/// Refuses if `dir/master.db` already exists. Uses rekordbox's standard
+/// passphrase ([`crate::key::REKORDBOX_DP`]).
+pub fn create_at(dir: &Path) -> Result<LibraryLocation> {
+    std::fs::create_dir_all(dir)?;
+    let master_db = dir.join("master.db");
+    if master_db.exists() {
+        return Err(DbError::Open(format!("{} already exists", master_db.display())));
+    }
+    let passphrase = crate::key::derive_password(crate::key::REKORDBOX_DP)?;
+    let mut location = create(&Plan { master_db, passphrase })?;
+    // Dedicated overnight / headless library, not the machine's installed collection.
+    location.is_real_install = false;
+    Ok(location)
+}
+
+/// Opens an existing library in `dir` (expects `master.db` beside `share/`).
+///
+/// `is_real_install` is false so a dedicated overnight library is not treated
+/// as the machine's installed rekordbox collection.
+pub fn open_at(dir: &Path) -> Result<LibraryLocation> {
+    let master_db = dir.join("master.db");
+    if !master_db.is_file() {
+        return Err(DbError::Open(format!("{} is missing", master_db.display())));
+    }
+    let mut location = Sources::under(dir).location_of(&master_db)?;
+    location.is_real_install = false;
+    Ok(location)
+}
+
 /// Makes the library the plan describes: the folders and an empty
 /// `master.db`.
 ///

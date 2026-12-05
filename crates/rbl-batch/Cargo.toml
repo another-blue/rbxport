@@ -1,0 +1,26 @@
+[package]
+name = "rbl-batch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless import and analysis against a rekordbox-shaped library."
+
+[[bin]]
+name = "rbxport-batch"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rbl-core = { path = "../rbl-core" }
+rbl-db = { path = "../rbl-db" }
+rbl-audio = { path = "../rbl-audio" }
+rbl-analysis = { path = "../rbl-analysis" }
+rbl-anlz = { path = "../rbl-anlz" }
+clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
