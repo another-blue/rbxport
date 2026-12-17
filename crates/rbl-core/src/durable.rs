@@ -11,6 +11,8 @@ use std::time::Duration;
 /// skipped. Any other error from either call fails, so this is stricter than
 /// tolerating every error from `F_FULLFSYNC` alone.
 pub fn sync_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    tests::SYNCED.with(|synced| synced.borrow_mut().push(path.to_owned()));
     #[cfg(unix)]
     if let Err(error) = flush(&std::fs::File::open(path)?) {
         // Some removable filesystems mounted by macOS, notably exFAT, allow
@@ -726,6 +728,13 @@ impl Publication {
         // audio file is published with atomic renames instead of being copied
         // over the USB a second time. Every intermediate state is recognizable
         // and recovery always rolls forward.
+        // Each folder a rename touched, flushed once after all of them: a flush per file costs hundreds of
+        // small writes on a FAT stick. Until then the journal stays, so a crash replays forward as before.
+        let touched = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let sync_dir = |dir: &Path| -> std::io::Result<()> {
+            touched.borrow_mut().insert(dir.to_path_buf());
+            Ok(())
+        };
         let publish = |entry: &PublicationEntry| -> std::io::Result<()> {
             if root_handle != same_file::Handle::from_path(root)? {
                 return Err(std::io::Error::other("Destination volume changed during publication"));
@@ -848,6 +857,10 @@ impl Publication {
                     std::io::Error::new(error.kind(), format!("Could not publish {}: {error}", entry.path.display()))
                 }
             })?;
+        }
+        // Children before parents.
+        for dir in touched.take().iter().rev() {
+            self::sync_dir(dir)?;
         }
         if journal.join(".verification-required").try_exists()? { return Ok(()); }
         Self::retire(root, journal)
@@ -1048,6 +1061,27 @@ fn lock(root: &Path) -> std::io::Result<std::fs::File> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    thread_local! {
+        /// Every folder [`sync_dir`] flushed on this thread, in order.
+        pub(super) static SYNCED: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn publishing_many_files_into_one_folder_flushes_it_once() {
+        let root = tempfile::tempdir().unwrap();
+        let publication = Publication::new(root.path(), ".journal").unwrap();
+        let paths: Vec<std::path::PathBuf> = (0..100).map(|n| format!("Contents/{n}.mp3").into()).collect();
+        for path in &paths {
+            write_file(&publication.stage().join(path), b"audio");
+        }
+        SYNCED.with(|synced| synced.borrow_mut().clear());
+        publication.commit(&paths).unwrap();
+        let contents = root.path().join("Contents");
+        let flushed = SYNCED.with(|synced| synced.borrow().iter().filter(|p| **p == contents).count());
+        assert_eq!(flushed, 1);
+        assert!(paths.iter().all(|p| root.path().join(p).is_file()));
+    }
+
     use super::*;
 
     #[cfg(unix)]
